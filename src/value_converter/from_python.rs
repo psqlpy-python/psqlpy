@@ -131,7 +131,18 @@ pub fn from_python_untyped(parameter: &pyo3::Bound<'_, PyAny>) -> PSQLPyResult<P
     }
 
     if parameter.is_instance_of::<PyInt>() {
-        return <i32 as ToPythonDTO>::to_python_dto(parameter);
+        if let Ok(int_value) = parameter.extract::<i32>() {
+            return Ok(PythonDTO::PyIntI32(int_value));
+        }
+        if let Ok(int_value) = parameter.extract::<i64>() {
+            return Ok(PythonDTO::PyIntI64(int_value));
+        }
+        if let Ok(int_value) = parameter.extract::<u64>() {
+            return Ok(PythonDTO::PyIntU64(int_value));
+        }
+        return Err(RustPSQLDriverError::PyToRustValueConversionError(
+            "Python integer is out of supported 64-bit range".into(),
+        ));
     }
 
     if parameter.is_instance_of::<PyDateTime>() {
