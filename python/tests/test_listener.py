@@ -366,3 +366,44 @@ async def test_listener_clear_all_callbacks(
     )
 
     await listener.shutdown()
+
+
+async def test_listener_startup_subscribes_before_iteration(
+    psql_pool: ConnectionPool,
+) -> None:
+    """startup() subscribes to registered channels.
+
+    Regression test for https://github.com/psqlpy-python/psqlpy/issues/179:
+    startup() only connected, and LISTEN was sent lazily by listen() or the
+    first __anext__(), so a NOTIFY sent in between was lost.
+    """
+    received: list[str] = []
+
+    async def callback(
+        _connection: Connection,
+        payload: str,
+        _channel: str,
+        _process_id: int,
+    ) -> None:
+        received.append(payload)
+
+    channel = "startup_subscribes_channel"
+    listener = psql_pool.listener()
+    await listener.add_callback(channel=channel, callback=callback)
+    await listener.startup()
+    try:
+        async with psql_pool.acquire():
+            result = await listener.connection.execute(
+                querystring="SELECT pg_listening_channels()",
+            )
+            listening = {next(iter(row.values())) for row in result.result()}
+        assert channel in listening
+
+        async with psql_pool.acquire() as sender:
+            await sender.execute(f"NOTIFY {channel}, 'hello'")
+
+        with anyio.fail_after(WAIT_TIMEOUT):
+            message = await anext(aiter(listener))
+        assert message.payload == "hello"
+    finally:
+        await listener.shutdown()

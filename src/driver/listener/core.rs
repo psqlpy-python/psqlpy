@@ -245,6 +245,23 @@ impl Listener {
 
         self.is_started = true;
 
+        // Subscribe to the channels registered with `add_callback()` now, so a
+        // NOTIFY sent after `startup()` returns is not lost before `listen()` or
+        // the first `__anext__()`.
+        // See https://github.com/psqlpy-python/psqlpy/issues/179.
+        let Some(client) = self.connection.db_client() else {
+            return Err(RustPSQLDriverError::ListenerStartError(
+                "Cannot start listening, underlying connection doesn't exist".into(),
+            ));
+        };
+        execute_listen(
+            &self.is_listened,
+            &self.channel_callbacks,
+            &self.applied_channels,
+            &client,
+        )
+        .await?;
+
         Ok(())
     }
 
